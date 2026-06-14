@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tinnitus Simulator</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --panel: #171922;
+    --panel2: #1e2130;
+    --text: #e8eaf0;
+    --muted: #9aa0b4;
+    --accent: #6ea8fe;
+    --accent2: #5ce0c8;
+    --border: #2a2e3e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 28px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+  .controls {
+    display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+    position: sticky; top: 0; z-index: 5;
+    background: rgba(14,15,19,0.92); backdrop-filter: blur(8px);
+    padding: 14px 0; margin-bottom: 18px; border-bottom: 1px solid var(--border);
+  }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 20px; color: var(--text); background: var(--panel2);
+    transition: transform .05s ease, background .15s ease;
+  }
+  button:hover { background: #262a3c; }
+  button:active { transform: translateY(1px); }
+  #playBtn { background: var(--accent); color: #06203f; border-color: transparent; }
+  #playBtn.playing { background: #e06e6e; color: #2a0606; }
+  .master { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .master input[type=range] { width: 130px; }
+  .warn {
+    background: #2a1d10; border: 1px solid #5a3d1a; color: #f0c896;
+    padding: 10px 14px; border-radius: 10px; font-size: 13px; margin-bottom: 18px;
+  }
+  .tone {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 18px; margin-bottom: 14px;
+  }
+  .tone.off { opacity: .5; }
+  .tone-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .tone-title { font-size: 18px; font-weight: 700; }
+  .tone-desc { color: var(--muted); font-size: 13px; }
+  .tone-head .spacer { flex: 1; }
+  .ear { font-size: 12px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px 18px; margin-top: 14px;
+  }
+  .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .field .val { color: var(--accent2); font-weight: 600; }
+  .field input[type=range] { width: 100%; }
+  select {
+    font: inherit; width: 100%; padding: 7px 8px; border-radius: 8px;
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+  }
+  .switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; font-size: 13px; }
+  .beep-row { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+  .beep-row.hidden { display: none; }
+  input[type=range] { accent-color: var(--accent); }
+  a { color: var(--accent); }
+  footer { margin-top: 30px; color: var(--muted); font-size: 12px; }
+  code { background: var(--panel2); padding: 1px 6px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Tinnitus Simulator</h1>
+  <p class="sub">A faithful reproduction of one person's tinnitus, layered as five tones. Tweak any parameter live and share the result.</p>
+
+  <div class="warn">⚠️ Start with volume low. These are loud, sustained pure tones — protect your ears, especially with headphones.</div>
+
+  <div class="controls">
+    <button id="playBtn">▶ Play</button>
+    <div class="master">
+      <span>Master</span>
+      <input id="master" type="range" min="0" max="100" value="22" />
+      <span class="val" id="masterVal">22%</span>
+    </div>
+    <button id="resetBtn" title="Restore the original description">↺ Reset</button>
+  </div>
+
+  <div id="tones"></div>
+
+  <footer>
+    Built with the Web Audio API — no audio files, everything is synthesized in your browser.
+    Highest two tones are panned to the <strong>left ear</strong> per the description; the rest to the right. Adjust the Pan slider on any tone to change this.
+  </footer>
+</div>
+
+<script>
+// ---- Tone definitions (from the description) -----------------------------
+// volume: 0..1 relative amplitude.  pan: -1 (left) .. +1 (right).
+// mode: "constant" or "beep".  fuzzy: adds roughness via a detuned twin + AM.
+const DEFAULTS = [
+  { id:"t1", freq:5272, wave:"sawtooth", volume:0.25, pan:-1, mode:"constant", fuzzy:false,
+    desc:"very faint" },
+  { id:"t2", freq:3503, wave:"sine",     volume:0.83, pan:-1, mode:"constant", fuzzy:true,
+    desc:"high, constant, fuzzy" },
+  { id:"t3", freq:2858, wave:"square",   volume:0.78, pan:+1, mode:"beep", fuzzy:false,
+    beepPeriod:0.55, beepDuty:0.45, beepJitter:0.45, desc:"beeping, somewhat periodic" },
+  { id:"t4", freq:111,  wave:"sine",     volume:0.48, pan:+1, mode:"constant", fuzzy:false,
+    desc:"low hum" },
+  { id:"t5", freq:106,  wave:"square",   volume:0.48, pan:+1, mode:"constant", fuzzy:false,
+    desc:"low, constant" },
+];
+
+let tones = structuredClone(DEFAULTS);
+
+// ---- Audio engine --------------------------------------------------------
+let ctx = null;
+let master = null;       // master gain
+let limiter = null;      // compressor acting as a safety limiter
+let voices = {};         // id -> voice nodes
+let playing = false;
+let schedulerTimer = null;
+
+function buildGraph() {
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -10;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.18;
+  master = ctx.createGain();
+  master.gain.value = pctToGain(+masterEl.value);
+  master.connect(limiter).connect(ctx.destination);
+}
+
+// A perceptual-ish mapping so the slider feels right; pure amplitude underneath.
+function pctToGain(pct) { return Math.pow(pct / 100, 1.6); }
+
+function createVoice(t) {
+  const out = ctx.createGain();           // gate / overall tone level
+  out.gain.value = 0;                      // start silent, ramp up on play
+  const pan = ctx.createStereoPanner();
+  pan.pan.value = t.pan;
+
+  const level = ctx.createGain();          // the tone's own volume
+  level.gain.value = t.volume;
+
+  const osc = ctx.createOscillator();
+  osc.type = t.wave;
+  osc.frequency.value = t.freq;
+  osc.connect(level);
+
+  let twin = null;
+  if (t.fuzzy) {
+    // Detuned twin oscillator -> beating gives a rough, "fuzzy" texture.
+    twin = ctx.createOscillator();
+    twin.type = t.wave;
+    twin.frequency.value = t.freq;
+    twin.detune.value = 18; // cents
+    const twinLevel = ctx.createGain();
+    twinLevel.gain.value = t.volume * 0.7;
+    twin.connect(twinLevel).connect(out);
+  }
+
+  level.connect(out);
+  out.connect(pan).connect(master);
+
+  osc.start();
+  if (twin) twin.start();
+
+  return { osc, twin, level, out, pan, beepState: { nextEdge: 0, on:false } };
+}
+
+function startAll() {
+  if (!ctx) buildGraph();
+  if (ctx.state === "suspended") ctx.resume();
+  const now = ctx.currentTime;
+  tones.forEach(t => {
+    const v = createVoice(t);
+    voices[t.id] = v;
+    if (t.mode === "constant") {
+      v.out.gain.cancelScheduledValues(now);
+      v.out.gain.setValueAtTime(0.0001, now);
+      v.out.gain.exponentialRampToValueAtTime(1, now + 0.08);
+    } else {
+      v.beepState.nextEdge = now + 0.05;
+      v.beepState.on = false;
+    }
+  });
+  schedulerTimer = setInterval(scheduleBeeps, 30);
+  playing = true;
+}
+
+function stopAll() {
+  clearInterval(schedulerTimer);
+  const now = ctx ? ctx.currentTime : 0;
+  Object.values(voices).forEach(v => {
+    try {
+      v.out.gain.cancelScheduledValues(now);
+      v.out.gain.setValueAtTime(v.out.gain.value, now);
+      v.out.gain.linearRampToValueAtTime(0, now + 0.05);
+      v.osc.stop(now + 0.1);
+      if (v.twin) v.twin.stop(now + 0.1);
+    } catch (e) {}
+  });
+  voices = {};
+  playing = false;
+}
+
+// Lookahead scheduler for the "somewhat periodic" beeping tones.
+function scheduleBeeps() {
+  if (!ctx) return;
+  const horizon = ctx.currentTime + 0.2;
+  tones.forEach(t => {
+    if (t.mode !== "beep") return;
+    const v = voices[t.id];
+    if (!v) return;
+    const st = v.beepState;
+    while (st.nextEdge < horizon) {
+      const edge = st.nextEdge;
+      if (!st.on) {
+        // turn ON
+        v.out.gain.setValueAtTime(0.0001, edge);
+        v.out.gain.exponentialRampToValueAtTime(1, edge + 0.012);
+        const onLen = t.beepPeriod * t.beepDuty * jitter(t.beepJitter);
+        st.nextEdge = edge + Math.max(0.04, onLen);
+        st.on = true;
+      } else {
+        // turn OFF
+        v.out.gain.setValueAtTime(v.out.gain.value, edge);
+        v.out.gain.exponentialRampToValueAtTime(0.0001, edge + 0.012);
+        const offLen = t.beepPeriod * (1 - t.beepDuty) * jitter(t.beepJitter);
+        st.nextEdge = edge + Math.max(0.04, offLen);
+        st.on = false;
+      }
+    }
+  });
+}
+
+// jitter(amount): 1 +/- random*amount.  amount 0 = perfectly periodic.
+function jitter(amount) {
+  return 1 + (Math.random() * 2 - 1) * amount;
+}
+
+// ---- Live parameter updates ---------------------------------------------
+function applyLive(t) {
+  const v = voices[t.id];
+  if (!v) return;
+  const now = ctx.currentTime;
+  v.osc.frequency.setTargetAtTime(t.freq, now, 0.01);
+  v.osc.type = t.wave;
+  if (v.twin) v.twin.type = t.wave;
+  v.level.gain.setTargetAtTime(t.volume, now, 0.02);
+  v.pan.pan.setTargetAtTime(t.pan, now, 0.02);
+}
+
+// ---- UI ------------------------------------------------------------------
+const tonesEl = document.getElementById("tones");
+const playBtn = document.getElementById("playBtn");
+const resetBtn = document.getElementById("resetBtn");
+const masterEl = document.getElementById("master");
+const masterValEl = document.getElementById("masterVal");
+
+function earLabel(pan) {
+  if (pan <= -0.5) return "Left ear";
+  if (pan >= 0.5) return "Right ear";
+  return "Center";
+}
+
+function render() {
+  tonesEl.innerHTML = "";
+  tones.forEach((t, i) => {
+    const card = document.createElement("div");
+    card.className = "tone";
+    card.innerHTML = `
+      <div class="tone-head">
+        <span class="tone-title">${t.freq} Hz</span>
+        <span class="tone-desc">${t.wave} — ${t.desc}</span>
+        <span class="spacer"></span>
+        <span class="ear" data-ear="${t.id}">${earLabel(t.pan)}</span>
+      </div>
+      <div class="grid">
+        <div class="field">
+          <label>Frequency <span class="val"><span data-v="freq-${t.id}">${t.freq}</span> Hz</span></label>
+          <input type="range" min="20" max="12000" step="1" value="${t.freq}" data-p="freq" data-i="${i}">
+        </div>
+        <div class="field">
+          <label>Waveform</label>
+          <select data-p="wave" data-i="${i}">
+            ${["sine","square","sawtooth","triangle"].map(w =>
+              `<option value="${w}" ${w===t.wave?"selected":""}>${w}</option>`).join("")}
+          </select>
+        </div>
+        <div class="field">
+          <label>Volume <span class="val"><span data-v="vol-${t.id}">${Math.round(t.volume*100)}</span>%</span></label>
+          <input type="range" min="0" max="100" step="1" value="${Math.round(t.volume*100)}" data-p="volume" data-i="${i}">
+        </div>
+        <div class="field">
+          <label>Pan <span class="val" data-v="pan-${t.id}">${panLabel(t.pan)}</span></label>
+          <input type="range" min="-100" max="100" step="1" value="${Math.round(t.pan*100)}" data-p="pan" data-i="${i}">
+        </div>
+        <div class="field">
+          <label>Mode</label>
+          <select data-p="mode" data-i="${i}">
+            <option value="constant" ${t.mode==="constant"?"selected":""}>constant</option>
+            <option value="beep" ${t.mode==="beep"?"selected":""}>beeping</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="switch">
+            <input type="checkbox" data-p="fuzzy" data-i="${i}" ${t.fuzzy?"checked":""}> fuzzy / rough
+          </label>
+        </div>
+      </div>
+      <div class="beep-row ${t.mode==="beep"?"":"hidden"}" data-beep="${t.id}">
+        <div class="grid">
+          <div class="field">
+            <label>Beep period <span class="val"><span data-v="bp-${t.id}">${(t.beepPeriod||0.5).toFixed(2)}</span> s</span></label>
+            <input type="range" min="0.1" max="2" step="0.01" value="${t.beepPeriod||0.5}" data-p="beepPeriod" data-i="${i}">
+          </div>
+          <div class="field">
+            <label>Duty (on time) <span class="val"><span data-v="bd-${t.id}">${Math.round((t.beepDuty||0.5)*100)}</span>%</span></label>
+            <input type="range" min="5" max="95" step="1" value="${Math.round((t.beepDuty||0.5)*100)}" data-p="beepDuty" data-i="${i}">
+          </div>
+          <div class="field">
+            <label>Irregularity <span class="val"><span data-v="bj-${t.id}">${Math.round((t.beepJitter||0)*100)}</span>%</span></label>
+            <input type="range" min="0" max="100" step="1" value="${Math.round((t.beepJitter||0)*100)}" data-p="beepJitter" data-i="${i}">
+          </div>
+        </div>
+      </div>
+    `;
+    tonesEl.appendChild(card);
+  });
+}
+
+function panLabel(p) {
+  if (Math.abs(p) < 0.05) return "Center";
+  const side = p < 0 ? "L" : "R";
+  return side + " " + Math.round(Math.abs(p)*100);
+}
+
+// Event delegation for all tone controls.
+tonesEl.addEventListener("input", e => {
+  const el = e.target;
+  const p = el.dataset.p;
+  if (p === undefined) return;
+  const i = +el.dataset.i;
+  const t = tones[i];
+  if (p === "freq") { t.freq = +el.value; setText(`freq-${t.id}`, t.freq); }
+  else if (p === "volume") { t.volume = +el.value/100; setText(`vol-${t.id}`, Math.round(t.volume*100)); }
+  else if (p === "pan") { t.pan = +el.value/100; setText(`pan-${t.id}`, panLabel(t.pan)); setEar(t); }
+  else if (p === "wave") { t.wave = el.value; }
+  else if (p === "fuzzy") { t.fuzzy = el.checked; needsRebuild(t); }
+  else if (p === "mode") { t.mode = el.value; toggleBeepRow(t); needsRebuild(t); }
+  else if (p === "beepPeriod") { t.beepPeriod = +el.value; setText(`bp-${t.id}`, t.beepPeriod.toFixed(2)); }
+  else if (p === "beepDuty") { t.beepDuty = +el.value/100; setText(`bd-${t.id}`, Math.round(t.beepDuty*100)); }
+  else if (p === "beepJitter") { t.beepJitter = +el.value/100; setText(`bj-${t.id}`, Math.round(t.beepJitter*100)); }
+  if (["freq","volume","pan","wave"].includes(p)) applyLive(t);
+});
+
+function setText(id, val) { const e = document.querySelector(`[data-v="${id}"]`); if (e) e.textContent = val; }
+function setEar(t) { const e = document.querySelector(`[data-ear="${t.id}"]`); if (e) e.textContent = earLabel(t.pan); }
+function toggleBeepRow(t) {
+  const row = document.querySelector(`[data-beep="${t.id}"]`);
+  if (row) row.classList.toggle("hidden", t.mode !== "beep");
+}
+
+// Changing mode or fuzzy needs the voice rebuilt while playing.
+function needsRebuild(t) {
+  if (!playing) return;
+  const v = voices[t.id];
+  if (v) { try { v.osc.stop(); if (v.twin) v.twin.stop(); } catch(e){} }
+  voices[t.id] = createVoice(t);
+  const now = ctx.currentTime;
+  if (t.mode === "constant") {
+    voices[t.id].out.gain.setValueAtTime(0.0001, now);
+    voices[t.id].out.gain.exponentialRampToValueAtTime(1, now + 0.08);
+  } else {
+    voices[t.id].beepState.nextEdge = now + 0.05;
+  }
+}
+
+playBtn.addEventListener("click", () => {
+  if (playing) { stopAll(); playBtn.textContent = "▶ Play"; playBtn.classList.remove("playing"); }
+  else { startAll(); playBtn.textContent = "■ Stop"; playBtn.classList.add("playing"); }
+});
+
+masterEl.addEventListener("input", () => {
+  masterValEl.textContent = masterEl.value + "%";
+  if (master) master.gain.setTargetAtTime(pctToGain(+masterEl.value), ctx.currentTime, 0.02);
+});
+
+resetBtn.addEventListener("click", () => {
+  const wasPlaying = playing;
+  if (playing) { stopAll(); }
+  tones = structuredClone(DEFAULTS);
+  render();
+  if (wasPlaying) { startAll(); }
+  else { playBtn.textContent = "▶ Play"; playBtn.classList.remove("playing"); }
+});
+
+render();
+</script>
+</body>
+</html>
