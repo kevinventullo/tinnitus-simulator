@@ -81,7 +81,7 @@
 <body>
 <div class="wrap">
   <h1>Tinnitus Simulator</h1>
-  <p class="sub">A faithful reproduction of one person's tinnitus, layered as five tones. Tweak any parameter live and share the result.</p>
+  <p class="sub">A simulation of tinnitus, layered as five tones. Copy Link saves the parameters.</p>
 
   <div class="warn">⚠️ Start with volume low. These are loud, sustained pure tones — protect your ears, especially with headphones.</div>
 
@@ -93,13 +93,14 @@
       <span class="val" id="masterVal">22%</span>
     </div>
     <button id="resetBtn" title="Restore the original description">↺ Reset</button>
+    <button id="copyBtn" title="Copy a link to the current settings">🔗 Copy link</button>
   </div>
 
   <div id="tones"></div>
 
   <footer>
     Built with the Web Audio API — no audio files, everything is synthesized in your browser.
-    Highest two tones are panned to the <strong>left ear</strong> per the description; the rest to the right. Adjust the Pan slider on any tone to change this.
+    The two high tones are centered and the rest panned to the right ear by default. Adjust the Pan slider on any tone to change this.
   </footer>
 </div>
 
@@ -108,19 +109,22 @@
 // volume: 0..1 relative amplitude.  pan: -1 (left) .. +1 (right).
 // mode: "constant" or "beep".  fuzzy: adds roughness via a detuned twin + AM.
 const DEFAULTS = [
-  { id:"t1", freq:5272, wave:"sawtooth", volume:0.25, pan:-1, mode:"constant", fuzzy:false,
+  { id:"t1", freq:5272, wave:"sawtooth", volume:0.12, pan:0, mode:"constant", fuzzy:true,
     desc:"very faint" },
-  { id:"t2", freq:3503, wave:"sine",     volume:0.83, pan:-1, mode:"constant", fuzzy:true,
+  { id:"t2", freq:3503, wave:"sine",     volume:0.14, pan:0, mode:"constant", fuzzy:true,
     desc:"high, constant, fuzzy" },
-  { id:"t3", freq:2858, wave:"square",   volume:0.78, pan:+1, mode:"beep", fuzzy:false,
-    beepPeriod:0.55, beepDuty:0.45, beepJitter:0.45, desc:"beeping, somewhat periodic" },
-  { id:"t4", freq:111,  wave:"sine",     volume:0.48, pan:+1, mode:"constant", fuzzy:false,
+  { id:"t3", freq:2858, wave:"square",   volume:1.0, pan:+1, mode:"beep", fuzzy:false,
+    beepPeriod:1.12, beepDuty:0.36, beepJitter:0.45, desc:"beeping, somewhat periodic" },
+  { id:"t4", freq:111,  wave:"sine",     volume:0.30, pan:+1, mode:"constant", fuzzy:false,
     desc:"low hum" },
-  { id:"t5", freq:106,  wave:"square",   volume:0.48, pan:+1, mode:"constant", fuzzy:false,
+  { id:"t5", freq:106,  wave:"square",   volume:0.30, pan:+1, mode:"constant", fuzzy:false,
     desc:"low, constant" },
 ];
 
 let tones = structuredClone(DEFAULTS);
+
+// Waveform <-> index, used for compact URL encoding.
+const WAVES = ["sine","square","sawtooth","triangle"];
 
 // ---- Audio engine --------------------------------------------------------
 let ctx = null;
@@ -268,8 +272,53 @@ function applyLive(t) {
 const tonesEl = document.getElementById("tones");
 const playBtn = document.getElementById("playBtn");
 const resetBtn = document.getElementById("resetBtn");
+const copyBtn = document.getElementById("copyBtn");
 const masterEl = document.getElementById("master");
 const masterValEl = document.getElementById("masterVal");
+
+// ---- URL state: every control is reflected in the address bar -----------
+// Per tone: freq,waveIndex,vol%,pan%,mode(c|b),fuzzy(0|1)[,beepPeriod,duty%,jitter%]
+function encodeState() {
+  const parts = ["m=" + masterEl.value];
+  tones.forEach(t => {
+    const a = [
+      t.freq,
+      WAVES.indexOf(t.wave),
+      Math.round(t.volume * 100),
+      Math.round(t.pan * 100),
+      t.mode === "beep" ? "b" : "c",
+      t.fuzzy ? 1 : 0,
+    ];
+    if (t.mode === "beep") {
+      a.push(t.beepPeriod ?? 0.5,
+             Math.round((t.beepDuty ?? 0.5) * 100),
+             Math.round((t.beepJitter ?? 0) * 100));
+    }
+    parts.push(t.id + "=" + a.join(","));
+  });
+  history.replaceState(null, "", location.pathname + "?" + parts.join("&"));
+}
+
+function decodeState() {
+  const p = new URLSearchParams(location.search);
+  if (![...p.keys()].length) return;
+  const m = p.get("m");
+  if (m !== null) { masterEl.value = m; masterValEl.textContent = m + "%"; }
+  tones.forEach(t => {
+    const raw = p.get(t.id);
+    if (!raw) return;
+    const a = raw.split(",");
+    if (a[0] !== undefined && a[0] !== "") t.freq = +a[0];
+    if (a[1] !== undefined) t.wave = WAVES[+a[1]] || t.wave;
+    if (a[2] !== undefined) t.volume = (+a[2]) / 100;
+    if (a[3] !== undefined) t.pan = (+a[3]) / 100;
+    if (a[4] !== undefined) t.mode = a[4] === "b" ? "beep" : "constant";
+    if (a[5] !== undefined) t.fuzzy = a[5] === "1";
+    if (a[6] !== undefined) t.beepPeriod = +a[6];
+    if (a[7] !== undefined) t.beepDuty = (+a[7]) / 100;
+    if (a[8] !== undefined) t.beepJitter = (+a[8]) / 100;
+  });
+}
 
 function earLabel(pan) {
   if (pan <= -0.5) return "Left ear";
@@ -297,7 +346,7 @@ function render() {
         <div class="field">
           <label>Waveform</label>
           <select data-p="wave" data-i="${i}">
-            ${["sine","square","sawtooth","triangle"].map(w =>
+            ${WAVES.map(w =>
               `<option value="${w}" ${w===t.wave?"selected":""}>${w}</option>`).join("")}
           </select>
         </div>
@@ -366,6 +415,7 @@ tonesEl.addEventListener("input", e => {
   else if (p === "beepDuty") { t.beepDuty = +el.value/100; setText(`bd-${t.id}`, Math.round(t.beepDuty*100)); }
   else if (p === "beepJitter") { t.beepJitter = +el.value/100; setText(`bj-${t.id}`, Math.round(t.beepJitter*100)); }
   if (["freq","volume","pan","wave"].includes(p)) applyLive(t);
+  encodeState();
 });
 
 function setText(id, val) { const e = document.querySelector(`[data-v="${id}"]`); if (e) e.textContent = val; }
@@ -398,17 +448,32 @@ playBtn.addEventListener("click", () => {
 masterEl.addEventListener("input", () => {
   masterValEl.textContent = masterEl.value + "%";
   if (master) master.gain.setTargetAtTime(pctToGain(+masterEl.value), ctx.currentTime, 0.02);
+  encodeState();
+});
+
+copyBtn.addEventListener("click", async () => {
+  encodeState();
+  try {
+    await navigator.clipboard.writeText(location.href);
+    copyBtn.textContent = "✓ Copied";
+  } catch (e) {
+    copyBtn.textContent = "Copy failed";
+  }
+  setTimeout(() => { copyBtn.textContent = "🔗 Copy link"; }, 1500);
 });
 
 resetBtn.addEventListener("click", () => {
   const wasPlaying = playing;
   if (playing) { stopAll(); }
   tones = structuredClone(DEFAULTS);
+  masterEl.value = 22; masterValEl.textContent = "22%";
   render();
+  encodeState();
   if (wasPlaying) { startAll(); }
   else { playBtn.textContent = "▶ Play"; playBtn.classList.remove("playing"); }
 });
 
+decodeState();
 render();
 </script>
 </body>

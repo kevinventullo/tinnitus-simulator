@@ -6,15 +6,15 @@ so every parameter is adjustable in real time.
 
 ## The sound being reproduced
 
-| Frequency | Waveform | Volume | Character | Ear |
+| Frequency | Waveform | Volume | Character | Pan |
 |-----------|----------|--------|-----------|-----|
-| 5272 Hz | sawtooth | 25% | very faint | left |
-| 3503 Hz | sine | 83% | high, constant, fuzzy | left |
-| 2858 Hz | square | 78% | beeping, somewhat periodic | right |
-| 111 Hz | sine | 48% | low hum | right |
-| 106 Hz | square | 48% | constant | right |
+| 5272 Hz | sawtooth | 12% | very faint, fuzzy | center |
+| 3503 Hz | sine | 14% | high, constant, fuzzy | center |
+| 2858 Hz | square | 100% | beeping, somewhat periodic | right |
+| 111 Hz | sine | 30% | low hum | right |
+| 106 Hz | square | 30% | constant | right |
 
-The two highest tones are panned to the **left ear** per the description; the rest to the right.
+The two high tones are centered and the rest panned to the right ear by default.
 Every tone has its own Pan slider so this can be changed.
 
 ### "Somewhat periodic" beeping
